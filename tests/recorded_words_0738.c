@@ -134,6 +134,21 @@ static void harmony_leaves_word_coda_intact(void)
     puts("PASS overlapping word coda and AUTO lead at a Bloom cadence");
 }
 
+static void automatic_lead_preserves_a_finite_word(void)
+{
+    sr_init(&engine,506u);
+    sr_set_vocals(&engine,1,4);
+    sr_start(&engine);
+    sr_voice *word=recorded_voice(&engine,64,VOCAL_PEACE_ZONE,90,4,0,1);
+    sr_voice *vowel=recorded_voice(&engine,67,3u,80,4,0,1);
+    assert(word&&vowel&&word!=vowel);
+    word->phase=vocal_words[VOCAL_PEACE_ZONE-VOCAL_DAY_ZONE].release+8u;
+    release_voice(&engine,word);
+    sr_voice *next=recorded_voice(&engine,65,4u,85,4,0,1);
+    assert(next==vowel&&word->active&&word->sample_zone==VOCAL_PEACE_ZONE+1u);
+    puts("PASS AUTO reuses the vowel slot while the finite word finishes");
+}
+
 static void glide_at_each_tune_setting(void)
 {
     for(unsigned tune=0;tune<=100;tune+=50){
@@ -170,4 +185,5 @@ int main(int argc,char **argv)
     fflush(stdout);
     automatic_words();
     harmony_leaves_word_coda_intact();
+    automatic_lead_preserves_a_finite_word();
 }

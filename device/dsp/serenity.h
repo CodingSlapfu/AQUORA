@@ -17,6 +17,8 @@ static inline __attribute__((always_inline)) float sr_limit_level(float level, f
 #define SR_SOUND_LOCK_MASK 1023u
 #define SR_TRACKS 8
 #define SR_VOICES 16
+enum { SR_REVERB_A=1061, SR_REVERB_B=1277, SR_REVERB_C=1453,
+       SR_REVERB_D=1789, SR_REVERB_SAMPLES=SR_REVERB_A+SR_REVERB_B+SR_REVERB_C+SR_REVERB_D };
 #define SR_PATCHES 63
 #define SR_SCENES 22
 #define SR_BEDS 14
@@ -166,10 +168,10 @@ typedef struct {
   uint8_t voice_limit,deadline_high,deadline_low;
 #if defined(__PI32V2__)
   /* The hardware has one audio engine; score previews have no FX storage. */
-  int16_t (*reverb)[1789];
+  int16_t *reverb;
   int16_t *delay, *vocal_fx_buffer;
 #else
-  int16_t reverb[4][1789]; int16_t delay[16384];
+  int16_t reverb[SR_REVERB_SAMPLES]; int16_t delay[16384];
   int16_t vocal_fx_buffer[8192];
 #endif
   uint16_t rev_pos[4], delay_pos, rev_history, delay_history;

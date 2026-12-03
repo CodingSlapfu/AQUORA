@@ -11,9 +11,9 @@ int main(void){
   if(mode==SR_STANDARD)assert(bpm>=36&&bpm<=72);if(mode==SR_CINEMATIC)assert(bpm>=30&&bpm<=64);
   /* Section boundaries carry both FX rings. No DSP tail reset is allowed. */
   for(unsigned n=0;n<2048;n++){
-   unsigned before=form_index(&e,0);e.reverb[0][7]=1234;e.delay[31]=-987;
+   unsigned before=form_index(&e,0);e.reverb[7]=1234;e.delay[31]=-987;
    trigger(&e);memset(e.scheduled,0,sizeof e.scheduled);
-   assert(e.reverb[0][7]==1234&&e.delay[31]==-987);
+   assert(e.reverb[7]==1234&&e.delay[31]==-987);
    if(form_index(&e,0)!=before)transitions++;
    assert(e.motif_count<=4);
   }

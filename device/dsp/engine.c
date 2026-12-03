@@ -312,11 +312,13 @@ static uint8_t vocal_pcm_ready;
 
 #if defined(__PI32V2__)
 static struct {
-  int16_t reverb[4][1789], delay[16384], vocal_fx[8192];
+  int16_t reverb[SR_REVERB_SAMPLES], delay[16384], vocal_fx[8192];
 } native_fx_buffers VOCAL_POOL;
 #endif
 
-static const uint16_t rv_len[4]={1061,1277,1453,1789};
+static const uint16_t rv_len[4]={SR_REVERB_A,SR_REVERB_B,SR_REVERB_C,SR_REVERB_D};
+static const uint16_t rv_offset[4]={0,SR_REVERB_A,SR_REVERB_A+SR_REVERB_B,
+                                   SR_REVERB_A+SR_REVERB_B+SR_REVERB_C};
 static const int8_t scale_notes[5][7] = {
   {0,2,4,7,9,12,14}, {0,2,3,5,7,10,12}, {0,3,5,7,10,12,15},
   {0,2,5,7,9,12,14}, {0,2,4,5,7,9,11}
@@ -396,7 +398,7 @@ static uint16_t motif_signature(const int8_t *melody)
   }
   return (uint16_t)signature;
 }
-static void make_motif(sr_engine *e,int revisit)
+static void make_motif(sr_engine *e,int change_rhythm)
 {
   static const uint8_t contour[6][5]={
     {0,1,2,4,2},{4,3,2,1,2},{2,4,3,5,4},
@@ -411,11 +413,23 @@ static void make_motif(sr_engine *e,int revisit)
   unsigned shape_index=profile[0];
   if((variation>>21)&1u)shape_index=(shape_index+1u+((variation>>22)%5u))%6u;
   const uint8_t *shape=contour[shape_index];
-  const uint8_t *beat=grid[(profile[1]+2u*e->music_mode+(variation&3u))&7u];
+  unsigned grid_index=(profile[1]+2u*e->music_mode+(variation&3u))&7u;
+  const int omit_second=e->music_mode==SR_CINEMATIC&&((variation>>7)&1u);
+  if(change_rhythm){
+    unsigned previous_mask=0, proposed_mask=0;
+    for(unsigned i=0;i<16u;i++)if(e->motif_home[i]>=0)previous_mask|=1u<<i;
+    for(unsigned i=0;i<6u;i++)if(i!=1u||!omit_second)proposed_mask|=1u<<grid[grid_index][i];
+    if(previous_mask==proposed_mask){
+      /* Stay within this intention and mode's four rhythm templates. */
+      unsigned alternate=((variation&3u)+1u+((variation>>18)%3u))&3u;
+      grid_index=(profile[1]+2u*e->music_mode+alternate)&7u;
+    }
+  }
+  const uint8_t *beat=grid[grid_index];
   for(unsigned i=0;i<16;i++)e->melody[i]=-1;
   int offset=(int)((variation>>2)%3u)-1;
   for(unsigned i=0;i<5;i++){
-    if(e->music_mode==SR_CINEMATIC&&i==1u&&((variation>>7)&1u))continue;
+    if(i==1u&&omit_second)continue;
     int degree=shape[i]+offset;
     if(i==2u||i==3u)degree+=(int)((variation>>(i*3u+4u))%3u)-1;
     e->melody[beat[i]]=(int8_t)(degree<0?0:degree>6?6:degree);
@@ -423,7 +437,7 @@ static void make_motif(sr_engine *e,int revisit)
   e->melody[beat[5]]=(int8_t)((variation>>15)&1u?2:0);
   uint16_t fingerprint=motif_signature(e->melody);
   uint16_t *previous=&e->last_theme[e->music_mode][e->scene];
-  if(revisit&&*previous==fingerprint){
+  if(*previous==fingerprint){
     int note=e->melody[beat[3]];
     int replacement=note>=4?note-2:note+2;
     e->melody[beat[3]]=(int8_t)replacement;
@@ -874,7 +888,7 @@ void sr_set_scene(sr_engine *e,uint8_t scene){
   song_expression(e,e->song_seed,0);
   apply_sound_profile(e,e->song_seed,0);
   apply_motion_profile(e);
-  make_motif(e,1);
+  make_motif(e,0);
   memcpy(e->motif_home,e->melody,sizeof e->melody);
   sr_plan_sections(e);
   plan_roles(e);
@@ -2067,6 +2081,7 @@ static sr_voice *recorded_voice(sr_engine *e,int note,unsigned zone,unsigned vel
    if(v->active&&v->sample_zone){occupied++;manual+=v->gate&&(v->key||v->external);}
  }
  sr_voice *replacement=0;
+ unsigned replacement_priority=0;
  if(occupied>=2u){
    for(unsigned i=0;i<SR_VOICES;i++){
      sr_voice *v=&e->voices[i];
@@ -2075,9 +2090,17 @@ static sr_voice *recorded_voice(sr_engine *e,int note,unsigned zone,unsigned vel
      if(held&&manual<occupied)continue;
      /* AUTO+Play Along can borrow one slot when both are held by hand. */
      if(held&&!live&&e->vocal_play==1u)continue;
-     if(!replacement||(!v->gate&&replacement->gate)||
-        (v->gate==replacement->gate&&e->frame_count-v->born>e->frame_count-replacement->born))
+     unsigned previous_zone=v->sample_zone-1u;
+     /* Prefer reclaiming a vowel over interrupting a finite word's coda.
+      * Live playing retains the previous release/age policy. */
+     unsigned finite=!live&&previous_zone>=VOCAL_DAY_ZONE&&
+                     !vocal_words[previous_zone-VOCAL_DAY_ZONE].loop;
+     unsigned priority=2u*finite+v->gate;
+     if(!replacement||priority<replacement_priority||
+        (priority==replacement_priority&&e->frame_count-v->born>e->frame_count-replacement->born)){
        replacement=v;
+       replacement_priority=priority;
+     }
    }
    if(!replacement){e->vocal_sample_denied++;e->vocal_rejected++;return 0;}
  }
@@ -2991,12 +3014,12 @@ static inline __attribute__((always_inline)) float bed(sr_engine *e,float *side)
 static inline __attribute__((always_inline)) float fx(sr_engine *e,unsigned mask,float dry,float repeats,float shimmer,float *wide){
   float wet=0.f;
   if(mask&1u)for(int i=0;i<4;i++){
-    uint16_t p=e->rev_pos[i];float delayed=e->rev_history>=rv_len[i]?(float)e->reverb[i][p]*(1.f/32768.f):0;
+    uint16_t p=e->rev_pos[i];float delayed=e->rev_history>=rv_len[i]?(float)e->reverb[rv_offset[i]+p]*(1.f/32768.f):0;
     float next=clampf((dry+shimmer)*.34f+delayed*e->fx_decay_now,-.97f,.97f);
-    e->reverb[i][p]=(int16_t)(next*32767.f);
+    e->reverb[rv_offset[i]+p]=(int16_t)(next*32767.f);
     e->rev_pos[i]=(uint16_t)(p+1u==rv_len[i]?0:p+1u);wet+=delayed*.25f;
   }
-  if((mask&1u)&&e->rev_history<1789)e->rev_history++;
+  if((mask&1u)&&e->rev_history<SR_REVERB_D)e->rev_history++;
   float d=0;
   if(mask&2u){
   uint16_t p=e->delay_pos;
