@@ -823,14 +823,18 @@ void sr_generate_song(sr_engine *e,uint32_t seed,int sounds_only)
     memset(e->vocal_hook_attack,0,sizeof e->vocal_hook_attack);
     e->vocal_reprise=0;
     e->vocal_pitch_last=0.f;e->vocal_phrase_note=0;
-    e->song_seed=song_draw(seed,100u+e->music_mode);
+    uint32_t next_seed=song_draw(seed,100u+e->music_mode);
+    int fresh_seed=next_seed!=e->song_seed;
+    e->song_seed=next_seed;
     song_tempo(e,e->song_seed);
     e->rng=song_draw(seed,12);
     e->drum_rng=song_draw(seed,13);
     e->nature_rng=song_draw(seed,90);
     e->phrase=0;
-    make_motif(e,0);
-    memcpy(e->motif_home,e->melody,sizeof e->melody);
+    if(fresh_seed||!e->last_theme[e->music_mode][e->scene]){
+      make_motif(e,1);
+      memcpy(e->motif_home,e->melody,sizeof e->melody);
+    }else memcpy(e->melody,e->motif_home,sizeof e->melody);
     song_expression(e,seed,1);
   }
   apply_sound_profile(e,seed,sounds_only);
@@ -2513,6 +2517,12 @@ static int recorded_vocal_phrase(sr_engine *e,unsigned step,unsigned chord)
      int distance=harmony_note-note;
      if(harmony_note>=62&&harmony_note<=77&&distance>=-5&&distance<=5&&
         (distance<=-3||distance>=3)){
+       /* An optional harmony cannot take the lead or truncate a word.
+        * The lead already occupies one of the two recording slots. */
+       unsigned occupied=0;
+       for(unsigned i=0;i<SR_VOICES;i++)
+         occupied+=e->voices[i].active&&e->voices[i].sample_zone;
+       if(occupied>=2u)return emitted;
        float lead_pitch=e->vocal_pitch_last;
        recorded_voice(e,harmony_note,zone,velocity-31u,held,0,1);
        e->vocal_pitch_last=lead_pitch;
@@ -3594,6 +3604,8 @@ static void mix_voices(sr_engine *e,const voice_block *block,float *dry,size_t f
       (e->solo>=SR_TRACKS||e->solo==SR_CHOIR)&&
       (full||source==SR_ISOLATE_TRACK1+SR_CHOIR);
   int vocal_fx=vocal_visible&&e->vocal_level;
+  float vocal_comp_ratio=.8f-e->vocal_param_now[VF_COMP]*.007f;
+  float vocal_makeup=.7f+e->vocal_param_now[VF_MAKEUP]*.006f;
   float vocal_send=e->vocal_send_now;
   if(!vocal_fx){
     e->vocal_fx_tail=0;e->vocal_fx_history=0;
@@ -3716,16 +3728,16 @@ static void mix_voices(sr_engine *e,const voice_block *block,float *dry,size_t f
       float z=v->filter*v->env*config->gain;
       if(v->sample_zone){
         float peak=fabsf(z);
-        float ratio=.8f-e->vocal_param_now[VF_COMP]*.007f;
-        if(peak>.15f)z*=ratio+(.15f*(1.f-ratio))/peak;
-        z*=.7f+e->vocal_param_now[VF_MAKEUP]*.006f;
+        if(peak>.15f)z*=vocal_comp_ratio+(.15f*(1.f-vocal_comp_ratio))/peak;
+        z*=vocal_makeup;
       }
       z+=v->tail;
       if(smooth_slicer){
         if(v->sample_zone)z*=e->slicer_gain[3];
         else if(config->track<=SR_BASS)z*=e->slicer_gain[slicer_lane(config->track)];
       }
-      v->tail*=.98f;
+      /* Stop the inaudible steal tail before repeated subnormal multiplies. */
+      v->tail=fabsf(v->tail)<1e-20f?0.f:v->tail*.98f;
       l+=z*config->left;
       r+=z*config->right;
       mix+=z*config->send;
@@ -3875,7 +3887,7 @@ static void render_samples(sr_engine *e,float *dry,size_t frames)
             c->wave==SR_PLUCK?c->body_decay:1.f,c->vocal};
         route[a]=(uint8_t)(slot+1u+(local?FM_JOB_VOICES:0u));
     }
-    if(local_fm.count<2||!worker->start(remote_fm_render,0)){
+    if(!remote_fm.count||!worker->start(remote_fm_render,0)){
         mix_block(e,&block,dry,frames,0);
         return;
     }

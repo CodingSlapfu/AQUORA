@@ -33,7 +33,7 @@ int main(void)
         for(unsigned voice=0;voice<SR_VOICES;voice++){
             unsigned role=voice%SR_DRUMS;
             sr_set_track_patch(&reference,role,(voice*13u)%SR_PATCHES);
-            assert(note_on(&reference,role,45u+voice*2u,85u+voice%8u,.25f+voice*.30f));
+            assert(note_on(&reference,role,45u+voice*2u,85u+voice%8u,.25f+voice*.30f,0));
         }
         candidate=reference;
         for(unsigned block=0;block<256;block++){

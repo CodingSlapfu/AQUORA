@@ -107,6 +107,33 @@ static void automatic_words(void)
     assert(reached==all);
 }
 
+static void harmony_leaves_word_coda_intact(void)
+{
+    sr_init(&engine,506u);
+    sr_set_scene(&engine,5u);
+    sr_set_vocals(&engine,1,4);
+    sr_start(&engine);
+    engine.form_route[0]=12u;
+    engine.loop_pos=1u;
+    engine.external_sync=1;
+    engine.vocal_entry_pending=0;
+    engine.tick_phase=0;
+    engine.frame_count=200000u;
+
+    sr_voice *word=recorded_voice(&engine,64,VOCAL_PEACE_ZONE,90,4,0,1);
+    assert(word);
+    word->phase=vocal_words[VOCAL_PEACE_ZONE-VOCAL_DAY_ZONE].release+8u;
+    const float phase=word->phase;
+    unsigned reclaimed=engine.vocal_reclaimed;
+    assert(recorded_vocal_phrase(&engine,12u,composition_chord(&engine,12u)));
+    assert(word->active&&word->sample_zone==VOCAL_PEACE_ZONE+1u);
+    assert(word->phase==phase&&engine.vocal_reclaimed==reclaimed);
+    int16_t pcm[128];
+    sr_render(&engine,pcm,64);
+    assert(word->active&&word->phase>phase);
+    puts("PASS overlapping word coda and AUTO lead at a Bloom cadence");
+}
+
 static void glide_at_each_tune_setting(void)
 {
     for(unsigned tune=0;tune<=100;tune+=50){
@@ -142,4 +169,5 @@ int main(int argc,char **argv)
     glide_at_each_tune_setting();
     fflush(stdout);
     automatic_words();
+    harmony_leaves_word_coda_intact();
 }
